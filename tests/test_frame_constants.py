@@ -107,6 +107,30 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(fc.scan(data)['references'], [])
         self.assertEqual(len(fc.scan(data, window=32)['references']), 1)
 
+    def test_conditional_branch_breaks_linear_register_tracking(self):
+        # bc +8 can bypass the following load or enter it via another path.
+        bc = (16 << 26) | 8
+        code = [dform(15, 9, 0, 2), bc, dform(48, 1, 9, 0), BLR]
+        self.assertEqual(fc.scan(elf(code, data_segment()))['references'], [])
+
+    def test_branch_target_discards_assigned_value_from_skippable_path(self):
+        # A direct branch reaches the load without executing lis.
+        code = [branch(8), dform(15, 9, 0, 2), dform(48, 1, 9, 0),
+                dform(15, 9, 0, 2), dform(48, 1, 9, 0), BLR]
+        refs = fc.scan(elf(code, data_segment()))['references']
+        self.assertEqual([r['address'] for r in refs], [CODE_VA + 16])
+
+    def test_negative_branch_displacement_marks_earlier_target(self):
+        # A backwards conditional branch also provides a different entry path.
+        bc_back = (16 << 26) | ((-4) & 0xfffc)
+        code = [dform(15, 9, 0, 2), dform(48, 1, 9, 0), bc_back, BLR]
+        self.assertEqual(fc.scan(elf(code, data_segment()))['references'], [])
+
+    def test_absolute_branch_target_is_not_treated_as_relative(self):
+        absolute_to_load = (18 << 26) | (CODE_VA + 8) | 2
+        code = [absolute_to_load, dform(15, 9, 0, 2), dform(48, 1, 9, 0), BLR]
+        self.assertEqual(fc.scan(elf(code, data_segment()))['references'], [])
+
     def test_load_width_must_match_constant_encoding(self):
         code = [dform(15, 9, 0, 2),
                 dform(50, 1, 9, 0), dform(49, 1, 9, 8),  # wrong width

@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -143,6 +144,15 @@ class BuilderRunner(unittest.TestCase):
         self.assertTrue(result['cancelled'])
         self.assertIn('cannot be resumed', result['message'])
 
+    @unittest.skipIf(os.name == 'nt', 'Windows paths are absolute on Windows')
+    def test_posix_rejects_windows_output_path_before_launch(self):
+        self.config['build']['output'] = r'C:\folklore-launcher-test-output-not-created'
+        with mock.patch.object(lb.subprocess, 'Popen') as spawn:
+            with self.assertRaisesRegex(ValueError, 'Build input output must be an absolute path'):
+                lb.BuildRun(self.config, python=sys.executable)
+            spawn.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'nt', 'Checks the real Windows D-drive guard')
     def test_real_builder_refuses_output_off_d_drive(self):
         """The real scripts/build_owned_backup.py keeps its checks; its message reaches the UI."""
         config = core.default_config()

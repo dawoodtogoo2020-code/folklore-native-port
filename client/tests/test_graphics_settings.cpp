@@ -139,27 +139,27 @@ int main(int argc, char** argv)
             "version=3\noutput_width=1280\noutput_height=720\nrender_scale=1\nanisotropy=auto\n",
             legacy2 + "anti_aliasing=fxaa\n", canonical + "anti_aliasing=off\n"
         };
-        for (const std::string& value : {"0", "11", "-1", "+1", "1x", "4294967297"}) {
+        for (const std::string value : {"0", "11", "-1", "+1", "1x", "4294967297"}) {
             auto text = canonical;
             text.replace(text.find("version=10"), 10, "version=" + value);
             bad.push_back(text);
         }
-        for (const std::string& value : {"0", "8193", "-1", "+1", "1.0", "4294967297", "\xD9\xA1"}) {
+        for (const std::string value : {"0", "8193", "-1", "+1", "1.0", "4294967297", "\xD9\xA1"}) {
             auto text = canonical;
             text.replace(text.find("output_width=1280"), 17, "output_width=" + value);
             bad.push_back(text);
         }
-        for (const std::string& value : {"0", "5", "-1", "+1", "1x", "4294967297"}) {
+        for (const std::string value : {"0", "5", "-1", "+1", "1x", "4294967297"}) {
             auto text = canonical;
             text.replace(text.find("render_scale=1"), 14, "render_scale=" + value);
             bad.push_back(text);
         }
-        for (const std::string& value : {"", "3", "12", "32", "016", "AUTO", "+2", "2x", "4294967296"}) {
+        for (const std::string value : {"", "3", "12", "32", "016", "AUTO", "+2", "2x", "4294967296"}) {
             auto text = canonical;
             text.replace(text.find("anisotropy=auto"), 15, "anisotropy=" + value + "\n");
             bad.push_back(text);
         }
-        for (const std::string& value : {"", "FXAA", "taa", "0", "1", "offx"}) {
+        for (const std::string value : {"", "FXAA", "taa", "0", "1", "offx"}) {
             auto text = canonical;
             text.replace(text.find("anti_aliasing=off"), 17, "anti_aliasing=" + value + "\n");
             bad.push_back(text);
@@ -173,17 +173,17 @@ int main(int argc, char** argv)
         bad.push_back(canonical + "hud_scale=75\n");
         bad.push_back(canonical + "camera_aspect=output\n");
         bad.push_back(legacy5 + "hud_scale=75\n");
-        for (const std::string& value : {"", "49", "101", "075", "75.0", "+75", "-75", "75x", "4294967297"}) {
+        for (const std::string value : {"", "49", "101", "075", "75.0", "+75", "-75", "75x", "4294967297"}) {
             auto text = canonical;
             text.replace(text.find("hud_scale=100"), 13, "hud_scale=" + value);
             bad.push_back(text);
         }
-        for (const std::string& value : {"", "Original", "OUTPUT", "0", "1", "outputx", "+output"}) {
+        for (const std::string value : {"", "Original", "OUTPUT", "0", "1", "outputx", "+output"}) {
             auto text = canonical;
             text.replace(text.find("camera_aspect=original"), 22, "camera_aspect=" + value);
             bad.push_back(text);
         }
-        for (const std::string& value : {"", "CACAO", "ssao", "0", "1", "cacaoX"}) {
+        for (const std::string value : {"", "CACAO", "ssao", "0", "1", "cacaoX"}) {
             auto text = canonical;
             text.replace(text.find("ambient_occlusion=off"),21,"ambient_occlusion="+value);
             bad.push_back(text);

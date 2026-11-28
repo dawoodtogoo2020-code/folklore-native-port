@@ -599,20 +599,23 @@ class PlayerCommand(Fixture):
 
     def test_long_profile_path_is_refused_for_builds_without_the_host_path_fix(self):
         """Accepted SDK keeps PS3_HDD0_ROOT + "/game" in 128 bytes; a longer path stalls the game."""
-        deep = self.root / ('p' * max(1, core.ACCEPTED_PROFILE_PATH_MAX - len(str(self.root)) - 9)) / 'dev_hdd0'
+        limit = core.ACCEPTED_PROFILE_PATH_MAX
+        parts = self.root / 'p' / 'dev_hdd0'
+        extra = max(0, limit + 1 - len(str(parts)))
+        deep = self.root / ('p' * (1 + extra)) / 'dev_hdd0'
         deep.mkdir(parents=True)
+        length = len(str(deep.resolve()))
+        self.assertGreater(length, limit)
         c = copy.deepcopy(self.config)
         c['paths']['hdd0'] = str(deep)
         with patch.object(core, 'validate_backup', return_value={}):
-            if len(str(deep.resolve())) > core.ACCEPTED_PROFILE_PATH_MAX:
-                with self.assertRaisesRegex(ValueError, 'longer than 122 characters'):
-                    launcher.build_command(c, core.ACCEPTED)
-                with patch.object(core.subprocess, 'Popen') as spawn, self.assertRaises(ValueError):
-                    launcher.launch(c, core.ACCEPTED, process_check=lambda names: [])
-                spawn.assert_not_called()
-            fixed = core.Capabilities(profile_path_max=1024)
+            with self.assertRaisesRegex(ValueError, f'longer than {limit} characters'):
+                launcher.build_command(c, core.ACCEPTED)
+            with patch.object(core.subprocess, 'Popen') as spawn, self.assertRaises(ValueError):
+                launcher.launch(c, core.ACCEPTED, process_check=lambda names: [])
+            spawn.assert_not_called()
+            fixed = core.Capabilities(profile_path_max=length)
             launcher.build_command(c, fixed)
-        core.check_profile_length('D:\\' + 'a' * 100 + '\\dev_hdd0', core.ACCEPTED)
 
     def test_unsupported_stored_graphics_value_is_refused(self):
         caps = core.Capabilities(graphics={**{k: tuple(v) for k, v in core.GRAPHICS_CHOICES.items()},

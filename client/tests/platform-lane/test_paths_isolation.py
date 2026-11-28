@@ -88,8 +88,14 @@ class PathIsolationTests(unittest.TestCase):
         args = ["--root", str(self.config["root"]), "--source-root", str(self.config["source_root"]),
                 "--sdk-root", str(self.config["sdk"]), "--lift-root", str(self.config["lift"]),
                 "--input-root", str(self.config["input"]), "--firmware-root", str(self.config["firmware"]),
+                "--dependency-root", str(self.config["prefix"]),
                 "--output-root", str(self.config["output_root"])]
-        with mock.patch.object(subprocess, "run", side_effect=AssertionError("process invoked")), \
+        # Exercise real argument-to-plan wiring with synthetic tool availability.
+        # The production toolchain check still applies outside this fixture.
+        real_host_config = builder.host_config
+        with mock.patch.object(builder, "host_config",
+                               side_effect=lambda **kwargs: real_host_config(available=lambda path: True, **kwargs)), \
+             mock.patch.object(subprocess, "run", side_effect=AssertionError("process invoked")), \
              mock.patch.object(subprocess, "Popen", side_effect=AssertionError("target invoked")):
             for module in (builder, runner):
                 with contextlib.redirect_stdout(io.StringIO()) as output:

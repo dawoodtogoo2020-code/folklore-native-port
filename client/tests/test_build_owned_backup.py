@@ -134,11 +134,14 @@ class BuilderConfig(unittest.TestCase):
                 if path == leaf:
                     return SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x400)
                 return original(path, *args, **kwargs)
-            with self.subTest(name=name), mock.patch.object(Path, 'lstat', attributes):
-                with mock.patch.object(builder, 'load') as reading:
-                    with self.assertRaisesRegex(ValueError, 'reparse'):
-                        builder.execute(self.args)
-                    reading.assert_not_called()
+            with (self.subTest(name=name), mock.patch.object(Path, 'lstat', attributes),
+                  mock.patch.object(builder, 'os', mock.Mock(wraps=os, name='builder_os')) as builder_os,
+                  mock.patch.object(builder, 'generation_inputs', return_value={}),
+                  mock.patch.object(builder, 'load') as reading):
+                builder_os.name = 'nt'
+                with self.assertRaisesRegex(ValueError, 'reparse'):
+                    builder.execute(self.args)
+                reading.assert_not_called()
             self.assertEqual(checkpoint.read_text(), '{"not_read":true}')
 
     def test_mutable_directory_reparse_rejected_before_traversal(self):
@@ -214,9 +217,22 @@ class BuilderConfig(unittest.TestCase):
         self.args.resume = True
         self.args.output.mkdir()
         (self.args.output / 'checkpoint.json').write_text(json.dumps({'state': 'prepared', 'inputs': {}}))
-        with mock.patch.object(builder, 'generation_inputs', return_value={'changed': 'hash'}):
+        with (mock.patch.object(builder, 'os', mock.Mock(wraps=os, name='builder_os')) as builder_os,
+              mock.patch.object(builder, 'generation_inputs', return_value={'changed': 'hash'}),
+              mock.patch.object(builder, 'check_verified') as verify,
+              mock.patch.object(builder.subprocess, 'run') as run):
+            builder_os.name = 'nt'
             with self.assertRaisesRegex(ValueError, 'Resume inputs differ'):
                 builder.execute(self.args)
+            verify.assert_not_called()
+            run.assert_not_called()
+
+    @unittest.skipIf(os.name == 'nt', 'Non-Windows entry point guard')
+    def test_execute_rejects_real_non_windows_before_validation(self):
+        with mock.patch.object(builder, 'validate') as validate:
+            with self.assertRaisesRegex(ValueError, 'Windows development builds only'):
+                builder.execute(self.args)
+            validate.assert_not_called()
 
     def test_changed_verified_ppu_output_rejected(self):
         root = self.root / 'ppu'

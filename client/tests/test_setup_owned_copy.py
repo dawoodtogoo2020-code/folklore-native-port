@@ -259,10 +259,14 @@ class SetupOwnedCopyTests(unittest.TestCase):
     def test_profile_length_rejected_before_build_or_writes(self):
         capability_path = self.repo / "client/native/launcher-capabilities.json"
         caps = json.loads(capability_path.read_text(encoding="utf-8"))
-        current = len(str((self.workspace / "profile/dev_hdd0").resolve()))
+        # Both limits must be valid capability records even under a very short TEMP.
+        profile = Path("profile") / "dev_hdd0"
+        padding = max(0, 65 - len(str((self.workspace / profile).resolve())))
+        self.workspace = self.workspace.with_name(self.workspace.name + "p" * padding)
+        current = len(str((self.workspace / profile).resolve()))
         caps["limits"]["profile_path_max"] = current - 1
         self.write(capability_path, json.dumps(caps))
-        self.assert_rejected("shorter new folder")
+        self.assert_rejected(f"longer than {current - 1} characters")
         caps["limits"]["profile_path_max"] = current
         self.write(capability_path, json.dumps(caps))
         code, _, err, runner = self.invoke()

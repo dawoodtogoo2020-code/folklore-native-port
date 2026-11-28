@@ -31,3 +31,23 @@ Use the [Windows gameplay acceptance checklist](WINDOWS_GAMEPLAY_ACCEPTANCE.md)
 to record the exact build tested and separate physical capture from fallback.
 The October release and a build from this maintenance branch need independent
 receipts; a pass on one does not validate the other.
+
+The timing scan now clears transient register tracking after conditional
+branches and on entry to same-segment direct branch targets. The test fixtures
+cover skipped assignments, backwards branches and absolute destinations.
+This avoids a class of false load matches; it can omit legitimate references
+rather than assume a single route. It is not full control-flow or TOC analysis.
+
+The synthetic setup and launcher checks use real host paths with controlled
+lengths instead of depending on the temp-directory prefix or interpreting a
+literal Windows path on POSIX. These changes do not alter the runtime limit.
+
+The synthetic native CLI isolation test supplies tool availability while
+exercising the actual argument parsing and plan generation. It does not
+relax production tool requirements or prove native execution.
+
+Synthetic builder resume checks supply a Windows platform only to the builder
+module and replace unrelated generation input hashes. They verify that flagged
+output paths are rejected before reading the checkpoint and changed inputs
+before verifying or executing generated outputs. A separate test exercises
+the real non-Windows entry-point guard. A real NTFS junction still needs Windows.

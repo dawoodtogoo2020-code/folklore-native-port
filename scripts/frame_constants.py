@@ -23,7 +23,7 @@ TARGETS = {
 }
 FLOAT_LOADS = {48: 'lfs', 49: 'lfsu', 50: 'lfd', 51: 'lfdu'}
 # Primary opcodes that never write a GPR; everything untracked pops rt and ra.
-NO_GPR_WRITE = {2, 3, 10, 11, 16, 36, 38, 44, 48, 50, 52, 54, 59, 63}
+NO_GPR_WRITE = {2, 3, 10, 11, 36, 38, 44, 48, 50, 52, 54, 59, 63}
 BLR, NOP = 0x4E800020, 0x60000000
 ADDR = 0xffffffff
 
@@ -134,14 +134,38 @@ def function_starts(data, segs, toc):
     return sorted(starts), sources
 
 
+def direct_branch_targets(words, base):
+    """Return in-segment destinations of immediate b/bc instructions."""
+    targets = set()
+    limit = base + 4 * len(words)
+    for i, word in enumerate(words):
+        op = word >> 26
+        if op not in (16, 18):
+            continue
+        sign = 0x8000 if op == 16 else 0x2000000
+        disp = word & ((sign << 1) - 4)  # Drop the AA and LK flags.
+        if disp & sign:
+            disp -= sign << 1
+        target = disp if word & 2 else base + i*4 + disp
+        if base <= target < limit:
+            targets.add(target)
+    return targets
+
+
 def find_references(data, segs, hits, toc, window=16):
     """Track lis/addi/ori, TOC-relative and TOC-pointer address builds into lfs/lfd."""
     refs = []
     for flags, offset, base, filesz in segs:
         if not flags & 1:
             continue
+        words = words_of(data, offset, filesz)
+        destinations = direct_branch_targets(words, base)
         known = {}  # gpr -> (address, word index where it was set)
-        for i, w in enumerate(words_of(data, offset, filesz)):
+        for i, w in enumerate(words):
+            # Do not carry a linearly assigned GPR across a control-flow join.
+            # The descriptor-based TOC remains a separate scanner assumption.
+            if base + i*4 in destinations:
+                known.clear()
             op, rt, ra, d = w >> 26, (w >> 21) & 31, (w >> 16) & 31, w & 0xffff
             simm = d - 0x10000 if d & 0x8000 else d
 
@@ -182,7 +206,7 @@ def find_references(data, segs, hits, toc, window=16):
             elif op == 46:  # lmw writes RT through r31, but only reads RA
                 for dest in range(rt, 32):
                     known.pop(dest, None)
-            elif op in (17, 18) or (op == 19 and (w >> 1) & 1023 in (16, 528)):
+            elif op in (16, 17, 18) or (op == 19 and (w >> 1) & 1023 in (16, 528)):
                 known.clear()
             elif op == 62:
                 if w & 3 == 1:

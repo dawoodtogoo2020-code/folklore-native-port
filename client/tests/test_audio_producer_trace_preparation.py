@@ -14,6 +14,38 @@ prep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prep)
 
 
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / prep.SOURCE_NAME
+        self.payload = b"// synthetic input, never an original generated translation unit\n"
+        self.source.write_bytes(self.payload)
+
+    def test_rejects_nonmatching_input_without_creating_output(self):
+        output = self.root / "prepared"
+        with self.assertRaisesRegex(ValueError, "SHA-256|sha256|fingerprint"):
+            prep.prepare(self.source, output, write=True)
+        self.assertFalse(output.exists())
+        self.assertEqual(self.source.read_bytes(), self.payload)
+
+    def test_rejects_source_directory_before_attempting_write(self):
+        with self.assertRaisesRegex(ValueError, "cannot be source directory"):
+            prep.prepare(self.source, self.root, write=True)
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+        self.assertEqual(self.source.read_bytes(), self.payload)
+
+    def test_rejects_wrong_filename_without_creating_output(self):
+        wrong_name = self.root / "synthetic.cpp"
+        wrong_name.write_bytes(self.payload)
+        output = self.root / "prepared"
+        with self.assertRaisesRegex(ValueError, "source must be"):
+            prep.prepare(wrong_name, output, write=True)
+        self.assertFalse(output.exists())
+        self.assertEqual(wrong_name.read_bytes(), self.payload)
+
+
 @unittest.skipUnless(os.environ.get("FOLKLORE_TRACE_SOURCE"),
                      "set FOLKLORE_TRACE_SOURCE to the original generated TU")
 class PreparationTests(unittest.TestCase):

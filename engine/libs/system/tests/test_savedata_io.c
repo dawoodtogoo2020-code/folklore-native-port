@@ -1,6 +1,18 @@
 /* clang -std=gnu17 -I include libs/system/tests/test_savedata_io.c
  * -Wl,-dead_strip -o /tmp/test_savedata_io && /tmp/test_savedata_io */
+#include <errno.h>
+#include <stdio.h>
+#include <sys/types.h>
+
+static int fail_save_seek;
+static int save_fixture_seek(FILE* fp, off_t offset, int origin)
+{
+    if (fail_save_seek) { errno = EIO; return -1; }
+    return fseeko(fp, offset, origin);
+}
+#define fseeko save_fixture_seek
 #include "../cellSaveData.c"
+#undef fseeko
 #include <assert.h>
 uint8_t* vm_base;
 uint32_t ppu_vm_size;
@@ -90,6 +102,33 @@ int main(void)
     assert(step == 3);
     assert(memcmp(vm_base + 0x500, payload, sizeof(payload)) == 0);
     assert(memcmp(vm_base + 0x600, payload, sizeof(payload)) == 0);
+    /* Host failure at an ordinary offset must not copy or overwrite bytes. */
+    char dir[256], sample[] = "xy", destination[] = "--";
+    snprintf(dir, sizeof(dir), "%s/TEST00000", root);
+    CellSaveDataFileSet op = {
+        .fileOperation = CELL_SAVEDATA_FILEOP_READ,
+        .fileType = CELL_SAVEDATA_FILETYPE_NORMALFILE, .fileName = "DATA.BIN",
+        .fileOffset = 2, .fileSize = 2, .fileBufSize = 2, .fileBuf = destination
+    };
+    fail_save_seek = 1;
+    assert(process_file_op(dir, &op) == CELL_SAVEDATA_ERROR_ACCESS_ERROR);
+    assert(memcmp(destination, "--", 2) == 0);
+    op.fileOperation = CELL_SAVEDATA_FILEOP_WRITE_NOTRUNC;
+    op.fileBuf = sample;
+    assert(process_file_op(dir, &op) == CELL_SAVEDATA_ERROR_ACCESS_ERROR);
+    f = fopen(path, "rb"); assert(f);
+    assert(fread(bytes, 1, sizeof(bytes), f) == sizeof(bytes) && fgetc(f) == EOF);
+    assert(fclose(f) == 0 && memcmp(bytes, payload, sizeof(bytes)) == 0);
+    fail_save_seek = 0;
+    assert(process_file_op(dir, &op) == 2);
+    op.fileOperation = CELL_SAVEDATA_FILEOP_READ;
+    op.fileBuf = destination;
+    assert(process_file_op(dir, &op) == 2 && memcmp(destination, sample, 2) == 0);
+    f = fopen(path, "rb"); assert(f);
+    assert(fread(bytes, 1, sizeof(bytes), f) == sizeof(bytes) && fgetc(f) == EOF);
+    assert(fclose(f) == 0);
+    assert(memcmp(bytes, payload, 2) == 0 && memcmp(bytes + 2, sample, 2) == 0);
+    assert(memcmp(bytes + 4, payload + 4, sizeof(bytes) - 4) == 0);
     assert(unlink(path) == 0);
     snprintf(path, sizeof(path), "%s/TEST00000/ICON0.PNG", root); assert(unlink(path) == 0);
     snprintf(path, sizeof(path), "%s/TEST00000/PARAM.SFO", root); assert(unlink(path) == 0);

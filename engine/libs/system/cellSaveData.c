@@ -79,14 +79,29 @@ static void ensure_dirs(const char* path)
     HOST_MKDIR(tmp);
 }
 
-static void build_save_path(char* buf, size_t buf_size, const char* dirName)
+static int join_save_path(char* buf, size_t buf_size, const char* parent, const char* name)
 {
-    snprintf(buf, buf_size, "%s/%s", s_save_root, dirName);
+    int written = snprintf(buf, buf_size, "%s/%s", parent, name);
+    if (written < 0 || (size_t)written >= buf_size) {
+        if (buf_size) buf[0] = '\0';
+        return 0;
+    }
 #ifdef _WIN32
     for (char* p = buf; *p; p++) {
         if (*p == '/') *p = '\\';
     }
 #endif
+    return 1;
+}
+
+static int build_save_path(char* buf, size_t buf_size, const char* dirName)
+{
+    return join_save_path(buf, buf_size, s_save_root, dirName);
+}
+
+static int sfo_path_of(char* out, size_t cap, const char* save_path)
+{
+    return join_save_path(out, cap, save_path, "PARAM.SFO");
 }
 
 /* The generic HLE adapter passes PPC register values raw, so string args
@@ -122,11 +137,9 @@ static int dir_exists(const char* path)
  * "your save is there" -- and then handed it a directory with nothing in it.
  * Reporting isNewData=1 for that case is both true and the answer that lets a
  * title create the save it was looking for. */
-static int dir_has_save(const char* path)
+static int dir_has_save(const char* path, const char* sfo)
 {
     if (!dir_exists(path)) return 0;
-    char sfo[1024];
-    snprintf(sfo, sizeof(sfo), "%s/PARAM.SFO", path);
     HOST_STAT_T st;
     return HOST_STAT(sfo, &st) == 0;
 }
@@ -450,10 +463,8 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
 #ifdef _WIN32
     {
         char search[1024];
-        snprintf(search, sizeof(search), "%s\\*", s_save_root);
-        for (char* p = search; *p; p++) {
-            if (*p == '/') *p = '\\';
-        }
+        if (!build_save_path(search, sizeof(search), "*"))
+            return 0;
 
         WIN32_FIND_DATAA fd;
         HANDLE hFind = FindFirstFileA(search, &fd);
@@ -489,8 +500,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
                 continue;
             /* Check it's a directory */
             char full[1024];
-            snprintf(full, sizeof(full), "%s/%s", s_save_root, de->d_name);
-            if (!dir_exists(full))
+            if (!build_save_path(full, sizeof(full), de->d_name) || !dir_exists(full))
                 continue;
             if (prefix && prefix[0] && strncmp(de->d_name, prefix, strlen(prefix)) != 0)
                 continue;
@@ -529,18 +539,15 @@ static u32 savedata_content_type(const char* name)
  * from the guest's list (savedata_system_file). Without it every file came
  * back as NORMALFILE, and a title that looks for its secure payload in the
  * stat list (The Simpsons Arcade Game) called its own fresh save corrupt. */
-static void pfd_path(const char* save_path, char* out, size_t n)
+static int pfd_path(const char* save_path, char* out, size_t n)
 {
-    snprintf(out, n, "%s/PARAM.PFD", save_path);
-#ifdef _WIN32
-    for (char* p = out; *p; p++) if (*p == '/') *p = '\\';
-#endif
+    return join_save_path(out, n, save_path, "PARAM.PFD");
 }
 
 static int pfd_has(const char* save_path, const char* name)
 {
     char path[1024], line[64];
-    pfd_path(save_path, path, sizeof(path));
+    if (!pfd_path(save_path, path, sizeof(path))) return 0;
     FILE* fp = ps3_strict_fs_fopen(path, "rb");
     if (!fp) return 0;
     int found = 0;
@@ -556,7 +563,7 @@ static void pfd_add(const char* save_path, const char* name)
 {
     if (pfd_has(save_path, name)) return;
     char path[1024];
-    pfd_path(save_path, path, sizeof(path));
+    if (!pfd_path(save_path, path, sizeof(path))) return;
     FILE* fp = ps3_strict_fs_fopen(path, "ab");
     if (fp) { ps3_strict_fs_stream("save-metadata", fp); fprintf(fp, "%s\n", name); fclose(fp); }
 }
@@ -653,6 +660,17 @@ static u32 enumerate_save_files(const char* save_path,
     return count;
 }
 
+/* A failed offset seek must not fall through to I/O at the current position. */
+static int seek_save_file(FILE* fp, u32 offset)
+{
+    if (offset == 0) return 0;
+#ifdef _MSC_VER
+    return _fseeki64(fp, (long long)offset, SEEK_SET);
+#else
+    return fseeko(fp, (off_t)offset, SEEK_SET);
+#endif
+}
+
 /* Execute file callback: read/write/delete files in the save directory */
 static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
 {
@@ -672,7 +690,9 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
         (set->fileOperation != CELL_SAVEDATA_FILEOP_DELETE && !set->fileBuf))
         return CELL_SAVEDATA_ERROR_PARAM;
     char file_path[1024];
-    snprintf(file_path, sizeof(file_path), "%s/%s", save_path, name);
+    int written = snprintf(file_path, sizeof(file_path), "%s/%s", save_path, name);
+    if (written < 0 || (size_t)written >= sizeof file_path)
+        return CELL_SAVEDATA_ERROR_PARAM;
 #ifdef _WIN32
     for (char* p = file_path; *p; p++) {
         if (*p == '/') *p = '\\';
@@ -686,12 +706,9 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
             printf("[cellSaveData] file read: cannot open '%s'\n", file_path);
             return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
         }
-        if (set->fileOffset > 0) {
-#ifdef _MSC_VER
-            _fseeki64(fp, (long long)set->fileOffset, SEEK_SET);
-#else
-            fseeko(fp, (off_t)set->fileOffset, SEEK_SET);
-#endif
+        if (seek_save_file(fp, set->fileOffset) != 0) {
+            fclose(fp);
+            return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
         }
         size_t read_size = (size_t)set->fileSize;
         if (read_size > set->fileBufSize) read_size = set->fileBufSize;
@@ -718,12 +735,9 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
             printf("[cellSaveData] file write: cannot open '%s'\n", file_path);
             return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
         }
-        if (set->fileOffset > 0) {
-#ifdef _MSC_VER
-            _fseeki64(fp, (long long)set->fileOffset, SEEK_SET);
-#else
-            fseeko(fp, (off_t)set->fileOffset, SEEK_SET);
-#endif
+        if (seek_save_file(fp, set->fileOffset) != 0) {
+            fclose(fp);
+            return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
         }
         size_t write_size = (size_t)set->fileSize;
         if (write_size > set->fileBufSize) write_size = set->fileBufSize;
@@ -769,16 +783,6 @@ static u32 sfo_get32(const u8* p)
 static void sfo_put16(u8* p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 static void sfo_put32(u8* p, u32 v)
 { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
-
-static void sfo_path_of(char* out, size_t cap, const char* save_path)
-{
-    snprintf(out, cap, "%s/PARAM.SFO", save_path);
-#ifdef _WIN32
-    for (char* p = out; *p; p++) {
-        if (*p == '/') *p = '\\';
-    }
-#endif
-}
 
 /* The whole file, or NULL. *len receives its size. */
 static u8* sfo_load_file(const char* sfo_path, size_t* len)
@@ -884,7 +888,7 @@ static void write_param_sfo(const char* save_path, const char* dir_name,
     if (!param) return;
 
     char sfo_path[1024];
-    sfo_path_of(sfo_path, sizeof(sfo_path), save_path);
+    if (!sfo_path_of(sfo_path, sizeof(sfo_path), save_path)) return;
 
     static const u8 zeros[1024];
     static const char no_account[17] = "0000000000000000";
@@ -950,7 +954,7 @@ static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* p
     memset(param, 0, sizeof(CellSaveDataSystemFileParam));
 
     char sfo_path[1024];
-    sfo_path_of(sfo_path, sizeof(sfo_path), save_path);
+    if (!sfo_path_of(sfo_path, sizeof(sfo_path), save_path)) return;
 
     size_t n = 0;
     u8* d = sfo_load_file(sfo_path, &n);
@@ -1006,10 +1010,14 @@ static s32 savedata_execute(const char* dirName, int is_save,
     if (!dirName || !funcStat)
         return CELL_SAVEDATA_ERROR_PARAM;
 
-    char save_path[1024];
-    build_save_path(save_path, sizeof(save_path), dirName);
+    char save_path[1024], sfo_path[1024];
+    /* PARAM.SFO and PARAM.PFD have equal-length suffixes. Reject a slot
+     * that cannot hold its metadata before any host I/O or guest callback. */
+    if (!build_save_path(save_path, sizeof(save_path), dirName) ||
+        !sfo_path_of(sfo_path, sizeof(sfo_path), save_path))
+        return CELL_SAVEDATA_ERROR_PARAM;
 
-    int is_new = !dir_has_save(save_path);
+    int is_new = !dir_has_save(save_path, sfo_path);
 
     printf("[cellSaveData] %s dir='%s' (new=%d)\n",
            is_save ? "SAVE" : "LOAD", dirName, is_new);
@@ -1432,11 +1440,6 @@ s32 cellSaveDataAutoLoad2(u32 version, const char* dirName,
      * into guest BE memory and dispatch through g_ps3_guest_caller.
      * Even on first-run-no-data, the game observes funcStat fire with
      * isNewData=1 so its title state machine can advance. */
-    char save_path[1024];
-    build_save_path(save_path, sizeof(save_path), dirName);
-    int is_new = !dir_has_save(save_path);
-
-    (void)is_new;
     /* Full sequence: funcStat, then the funcFile loop that reads the files.
      * Stopping after funcStat (OK_NEXT) left a title with a save on disk
      * waiting for its data forever -- GH3's second boot sat on "Checking HDD".
@@ -1542,11 +1545,6 @@ s32 cellSaveDataAutoSave(u32 version, const char* dirName,
      * fires and returns a real result the game can act on. (Persisting the file
      * bytes needs the funcFile marshalling loop; the stat callback running is
      * the correct, honest first step and matches the load path's behaviour.) */
-    char save_path[1024];
-    build_save_path(save_path, sizeof(save_path), dirName);
-    int is_new = !dir_has_save(save_path);
-
-    (void)is_new;
     /* Run the whole sequence: funcStat, then the funcFile loop that writes the
      * files. Stopping after funcStat left the title waiting for file callbacks
      * that never came -- GH3 sat on "Saving..." forever after its first
@@ -1570,11 +1568,6 @@ s32 cellSaveDataAutoLoad(u32 version, const char* dirName,
     if (!dirName || !setBuf || !funcStat)
         return CELL_SAVEDATA_ERROR_PARAM;
 
-    char save_path[1024];
-    build_save_path(save_path, sizeof(save_path), dirName);
-    int is_new = !dir_has_save(save_path);
-
-    (void)is_new;
     /* Same as cellSaveDataAutoLoad2 above, including flОw's first-boot compat
      * return (it calls this old non-_2 variant). */
     s32 r = savedata_execute(dirName, 0, setBuf, funcStat, funcFile, userdata);

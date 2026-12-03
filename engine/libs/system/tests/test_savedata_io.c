@@ -5,9 +5,18 @@
 #include <sys/types.h>
 
 static int fail_save_seek;
+static unsigned failed_seek_calls;
+static off_t failed_seek_offset;
+static int failed_seek_origin;
 static int save_fixture_seek(FILE* fp, off_t offset, int origin)
 {
-    if (fail_save_seek) { errno = EIO; return -1; }
+    if (fail_save_seek) {
+        failed_seek_calls++;
+        failed_seek_offset = offset;
+        failed_seek_origin = origin;
+        errno = EIO;
+        return -1;
+    }
     return fseeko(fp, offset, origin);
 }
 #define fseeko save_fixture_seek
@@ -102,6 +111,16 @@ int main(void)
     assert(step == 3);
     assert(memcmp(vm_base + 0x500, payload, sizeof(payload)) == 0);
     assert(memcmp(vm_base + 0x600, payload, sizeof(payload)) == 0);
+    /* Zero is a no-op; the widest guest offset is passed intact to a
+     * 64-bit POSIX seek. Inject failure without creating a large file. */
+    fail_save_seek = 1;
+    assert(seek_save_file(NULL, 0) == 0 && failed_seek_calls == 0);
+    if (sizeof(off_t) > sizeof(u32)) {
+        assert(seek_save_file(NULL, UINT32_MAX) == -1);
+        assert(failed_seek_calls == 1 && failed_seek_origin == SEEK_SET);
+        assert((int64_t)failed_seek_offset == (int64_t)UINT32_MAX);
+    }
+    fail_save_seek = 0;
     /* Host failure at an ordinary offset must not copy or overwrite bytes. */
     char dir[256], sample[] = "xy", destination[] = "--";
     snprintf(dir, sizeof(dir), "%s/TEST00000", root);

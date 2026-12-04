@@ -51,3 +51,32 @@ module and replace unrelated generation input hashes. They verify that flagged
 output paths are rejected before reading the checkpoint and changed inputs
 before verifying or executing generated outputs. A separate test exercises
 the real non-Windows entry-point guard. A real NTFS junction still needs Windows.
+
+## Standalone Linux save I/O check
+
+This synthetic fixture does not need game files or a GPU. Run from the
+repository root with GCC and a GNU-compatible linker:
+
+```sh
+(
+  set -eu
+  cd engine
+  scratch=$(mktemp -d)
+  trap 'rm -f -- "$scratch/save-io"; rmdir -- "$scratch"' EXIT
+  gcc -std=gnu17 -O2 -D_FILE_OFFSET_BITS=64 -ffunction-sections -fdata-sections \
+    -DNDEBUG -UNDEBUG -I include libs/system/tests/test_savedata_io.c \
+    -Wl,--gc-sections -o "$scratch/save-io"
+  "$scratch/save-io"
+)
+```
+
+The final `-UNDEBUG` keeps the fixture’s assertions on even if release flags
+define `NDEBUG`. Reversing those two flags must fail compilation. This
+exercises synthetic save/load and the POSIX seek path, not a native Windows
+build or an in-game save. The CMake metadata-format test is separate.
+
+The owner-build installer fingerprints the `engine` and `client` source trees,
+including tests. Updating this fixture changes that fingerprint even though
+the runtime is unchanged. To resume an existing workspace, use the exact
+source kit that created it. To test the updated source, use a new workspace.
+Leave existing saves, launcher settings and installer receipts untouched.

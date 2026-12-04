@@ -1,5 +1,9 @@
 /* clang -std=gnu17 -I include libs/system/tests/test_savedata_io.c
  * -Wl,-dead_strip -o /tmp/test_savedata_io && /tmp/test_savedata_io */
+/* Assertions evaluate the fixture's setup, I/O and cleanup. */
+#ifdef NDEBUG
+#  error "test_savedata_io must be built with assertions enabled"
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -148,6 +152,21 @@ int main(void)
     assert(fclose(f) == 0);
     assert(memcmp(bytes, payload, 2) == 0 && memcmp(bytes + 2, sample, 2) == 0);
     assert(memcmp(bytes + 4, payload + 4, sizeof(bytes) - 4) == 0);
+    /* Verify short reads and EOF without changing bytes outside the returned range. */
+    char limited[8] = ".......";
+    op.fileBuf = limited; op.fileSize = 6; op.fileBufSize = 2;
+    assert(process_file_op(dir, &op) == 2);
+    assert(memcmp(limited, "xy.....", sizeof(limited)) == 0);
+    op.fileOffset = (u32)(sizeof(payload) - 2);
+    op.fileBufSize = (u32)sizeof(limited);
+    memset(limited, '.', sizeof(limited) - 1);
+    assert(process_file_op(dir, &op) == 2);
+    assert(memcmp(limited, payload + sizeof(payload) - 2, 2) == 0);
+    assert(memcmp(limited + 2, ".....", 5) == 0 && limited[7] == '\0');
+    op.fileOffset = (u32)sizeof(payload) + 1;
+    memset(limited, '.', sizeof(limited) - 1);
+    assert(process_file_op(dir, &op) == 0);
+    assert(memcmp(limited, ".......", sizeof(limited)) == 0);
     assert(unlink(path) == 0);
     snprintf(path, sizeof(path), "%s/TEST00000/ICON0.PNG", root); assert(unlink(path) == 0);
     snprintf(path, sizeof(path), "%s/TEST00000/PARAM.SFO", root); assert(unlink(path) == 0);

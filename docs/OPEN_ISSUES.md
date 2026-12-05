@@ -2,7 +2,7 @@
 
 Updated 20 October 2026.
 
-These issues are in the private Windows development runtime. That runtime is not in this repository, so nothing below has been applied or tested yet. The causes listed are hypotheses based on how PS3-era games and recompiled runtimes usually behave. Confirm each one with a measurement before changing code.
+These reports originated in a private Windows development runtime, distinct from this source snapshot. This repository includes partial implementations and synthetic checks, but those checks do not validate the reported symptoms in a current owner build. Treat the suspected causes below as hypotheses until they reproduce in a pinned Windows build.
 
 | Issue | Status | Section |
 | --- | --- | --- |

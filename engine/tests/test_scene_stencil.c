@@ -5,9 +5,9 @@
 int main(void)
 {
     unsigned checks=0;
-    for(u32 op=0x200;op<=0x207;op++)for(u32 mask=0;mask<256;mask+=255) {
+    for(u32 op=0x200;op<=0x207;op++)for(u32 mask=0;mask<256;mask++) {
         /* Independent exhaustive byte-domain truth table for this GL op.
-         * All possible reference/stored pairs must pass to qualify a draw. */
+         * Each eight-bit mask is tested over all reference/stored pairs. */
         int universal=1;
         for(u32 stored=0;stored<256;stored++)for(u32 reference=0;reference<256;reference++){
             u32 a=reference&mask,b=stored&mask;
@@ -16,6 +16,8 @@ int main(void)
             if(!pass)universal=0;
         }
         assert(rsx_scene_stencil_face_unconditional(op,mask)==universal);checks++;
+        /* Bits above the stencil aspect must not affect the comparison. */
+        assert(rsx_scene_stencil_face_unconditional(op,mask|0xffffff00u)==universal);checks++;
     }
     rsx_be_render_state s={0};
     assert(rsx_scene_stencil_unconditional(&s));checks++;
